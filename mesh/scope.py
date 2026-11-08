@@ -98,12 +98,13 @@ def build_groups(nodes: Sequence,
 
     `index_pairs` is `AnalysisResult.contact_indices`: the same pairs with the
     solids addressed by their position in `nodes`. It is preferred when it is
-    usable, because names are not guaranteed to be unique -- the reader names
-    solids per parent, so a nested assembly can yield several `_Solid_1` (18
-    solids / 4 distinct names on exampleSTEP/as1-oc-214.stp). A name-keyed merge
-    would then join parts that never touch and hide the contact edges that the
-    analysis actually found. When the indices do not fit the current tree (the
-    model was imported again) the name map is used instead.
+    usable, because names are not guaranteed to be unique -- STEP import now
+    deduplicates them, but IGES/BREP/STL still go through the plain reader and
+    are named per parent, so a nested assembly can yield several identical
+    `_Solid_1`. A name-keyed merge would then join parts that never touch and
+    hide the contact edges that the analysis actually found. When the indices
+    do not fit the current tree (the model was imported again) the name map is
+    used instead.
 
     Result order follows the tree, and the groups are returned in the order of
     their first member, so the panel and the log are stable across runs.
