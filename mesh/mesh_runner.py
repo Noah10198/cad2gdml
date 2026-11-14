@@ -38,7 +38,7 @@ from core.conformity import (
 from core.g_data_node import GDataNode
 from mesh.vtk_tools import (
     assign_owners, bbox_of, build_parts, check_closed,
-    count_coincident_facets, read_vtk, write_vtk,
+    count_coincident_facets, read_vtk, write_msh, write_vtk,
 )
 
 # ---- How a job is run -----------------------------------------------------
@@ -564,6 +564,14 @@ class MeshRunner(QThread):
                     f"  [WARN] {nm}: not closed, {open_edges} open edges")
             out = os.path.join(self._work_dir, f"{self._safe_id(node.entry_id, 0)}.vtk")
             write_vtk(out, verts, ptris, title=nm)
+            # Export Mesh looks for the .msh next to the .vtk. Per-solid mode
+            # gets it from gmsh, but an assembly part is rebuilt here, so the
+            # same triangles are written out in MSH form as well -- otherwise
+            # "GMSH MSH" in the export dialog finds nothing to copy.
+            try:
+                write_msh(os.path.splitext(out)[0] + ".msh", verts, ptris, title=nm)
+            except Exception as e:
+                self.log_emitted.emit(f"  [WARN] {nm}: .msh not written ({e})")
             node.mesh_file_name = out
             mesh_paths[node.entry_id] = out
             self.log_emitted.emit(

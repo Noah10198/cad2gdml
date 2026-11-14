@@ -507,6 +507,20 @@ class WidgetOCC(QWidget):
         except Exception:
             self.clear_highlight()
 
+    def toggle_highlight(self, ais_shape: AIS_Shape):
+        """Highlight this shape, or drop the highlight if it is already lit.
+
+        A tree click emits a selection for *every* click, including the one the
+        user means as "deselect". Without this the second click re-painted the
+        same yellow with transparency 0, so the part stayed opaque until the
+        model was imported again -- the backup existed but nothing consumed it.
+        """
+        if (self._highlight_backup is not None
+                and self._highlight_backup[0] is ais_shape):
+            self.clear_highlight()
+            return
+        self.highlight_shape(ais_shape)
+
     def clear_highlight(self):
         """Put the highlighted shape back to the look it had."""
         backup, self._highlight_backup = self._highlight_backup, None

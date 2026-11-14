@@ -2451,7 +2451,9 @@ class MainWindow(QMainWindow):
             return
         self._param_widget.set_curr_tree_id(entry_id)
         if node.ais_shape:
-            self._occ_widget.highlight_shape(node.ais_shape)
+            # Toggle: clicking the same node again is how the user cancels the
+            # highlight (see WidgetOCC.toggle_highlight).
+            self._occ_widget.toggle_highlight(node.ais_shape)
 
     def _expand_all(self, item):
         item.setExpanded(True)

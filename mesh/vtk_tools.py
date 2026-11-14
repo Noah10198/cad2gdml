@@ -238,6 +238,35 @@ def write_vtk(path: str, pts: Sequence[Point], tris: Sequence[Tri],
             f.write("5\n")
 
 
+def write_msh(path: str, pts: Sequence[Point], tris: Sequence[Tri],
+              title: str = "cad2gdml") -> None:
+    """Write a Gmsh MSH 2.2 ASCII surface mesh (triangle elements, type 2).
+
+    Needed because only per-solid mode lets gmsh write the .msh itself: an
+    assembly part is rebuilt here from reassigned triangles, so gmsh never
+    saw it and Export Mesh would find no .msh next to the .vtk. Version 2.2 is
+    used on purpose -- it is the ASCII format every reader accepts, whereas
+    gmsh 4.x defaults to 4.1 and may write binary.
+    """
+    with open(path, "w", encoding="utf-8", newline="\n") as f:
+        f.write("$MeshFormat\n2.2 0 8\n$EndMeshFormat\n")
+        f.write("$Comments\n")
+        f.write(f"{title}\n")
+        f.write("$EndComments\n")
+        f.write("$Nodes\n")
+        f.write(f"{len(pts)}\n")
+        # gmsh node and element numbers are 1-based
+        for i, (x, y, z) in enumerate(pts, 1):
+            f.write(f"{i} {float(x)!r} {float(y)!r} {float(z)!r}\n")
+        f.write("$EndNodes\n")
+        f.write("$Elements\n")
+        f.write(f"{len(tris)}\n")
+        for i, (a, b, c) in enumerate(tris, 1):
+            # elm-number elm-type ntags tag1 tag2 node1 node2 node3
+            f.write(f"{i} 2 2 0 1 {a + 1} {b + 1} {c + 1}\n")
+        f.write("$EndElements\n")
+
+
 # ──────────────────── reassignment: triangle -> solid ────────────────────
 
 
