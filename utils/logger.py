@@ -1,8 +1,8 @@
 """
-AsyncLogger - 异步日志系统
+AsyncLogger - asynchronous logging system
 
-对应 C++ 版 AsyncLogger，提供系统日志和求解日志的记录功能。
-采用单例模式，支持日志分级输出到 UI 控件。
+Python counterpart of the C++ AsyncLogger; records system logs and solver
+logs. Implemented as a singleton with levelled output to UI widgets.
 """
 
 import html
@@ -12,7 +12,7 @@ from PyQt6.QtCore import QObject, pyqtSignal, QDateTime
 
 
 class LogLevel(Enum):
-    """日志级别"""
+    """Log level"""
     DEBUG = 0
     INFO = 1
     WARNING = 2
@@ -28,7 +28,7 @@ _ALERT_LEVELS = (LogLevel.WARNING, LogLevel.ERROR)
 
 
 class AsyncLogger(QObject):
-    """异步日志管理器（单例）"""
+    """Asynchronous log manager (singleton)"""
 
     log_received = pyqtSignal(str, str)  # (log_type, message)
 

@@ -1,8 +1,8 @@
 """
-LegoColorSingleton - 乐高配色方案
+LegoColorSingleton - lego colour scheme
 
-对应 C++ GEODATACENTER::LegoColorSingleton。
-为每个几何部件分配预设的乐高颜色，循环使用。
+Python counterpart of the C++ GEODATACENTER::LegoColorSingleton.
+Assigns a preset "lego" colour to each geometry part, cycling through the list.
 """
 
 from typing import List, Optional
@@ -12,7 +12,7 @@ from OCC.Core.Quantity import Quantity_Color, Quantity_TOC_RGB
 
 
 class LegoColorSingleton:
-    """乐高颜色单例，循环返回预设颜色列表中的颜色"""
+    """Lego colour singleton: returns colours from the preset list in a cycle."""
 
     _instance: Optional['LegoColorSingleton'] = None
 

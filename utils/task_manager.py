@@ -1,8 +1,9 @@
 """
-TaskManager - 任务管理器
+TaskManager - task manager
 
-对应 C++ 版 TaskManager，管理耗时任务的进度显示。
-采用单例模式，提供进度条更新、任务状态管理等功能。
+Python counterpart of the C++ TaskManager; drives the progress display of
+long-running tasks. Implemented as a singleton providing progress-bar updates
+and task state handling.
 """
 
 from typing import Optional
@@ -10,9 +11,9 @@ from PyQt6.QtCore import QObject, pyqtSignal
 
 
 class TaskManager(QObject):
-    """任务管理器（单例）"""
+    """Task manager (singleton)"""
 
-    progress_updated = pyqtSignal(float, str)  # (进度值 0-100, 描述文本)
+    progress_updated = pyqtSignal(float, str)  # (progress 0-100, description text)
 
     _instance: Optional['TaskManager'] = None
 

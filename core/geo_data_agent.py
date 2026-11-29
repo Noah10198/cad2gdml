@@ -1,10 +1,10 @@
 """
-GeoDataAgent - 几何数据代理
+GeoDataAgent - geometry data agent
 
-对应 C++ 版 GEODATACENTER::GeoDataAgent，采用单例模式。
-作为几何数据模块对外的统一接口，接受用户请求，
-调用 GDataNode 和 STEPReader 进行数据处理。
-负责管理所有几何数据节点的生命周期。
+Python counterpart of the C++ GEODATACENTER::GeoDataAgent, implemented as a
+singleton. It is the single public entry point of the geometry module: it
+receives user requests and delegates the work to GDataNode and STEPReader,
+owning the lifetime of every geometry data node.
 """
 
 from typing import List, Optional, Dict, Tuple
@@ -18,7 +18,7 @@ from .cad_reader import CADReader
 
 
 class GeoDataAgent:
-    """几何数据代理（单例），统一管理几何数据的加载、查询、修改和保存。"""
+    """Geometry data agent (singleton): loading, querying, editing and saving of geometry data."""
 
     _instance: Optional['GeoDataAgent'] = None
 

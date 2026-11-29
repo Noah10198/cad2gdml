@@ -1,9 +1,9 @@
 """
-MaterialsLib - 材料库管理
+MaterialsLib - material library management
 
-对应 C++ 版 MaterialsLib，管理全局材料库和局部材料库。
-支持 NIST 标准材料、自定义化合物/混合物材料，
-提供材料的增删改查、序列化等功能。
+Python counterpart of the C++ MaterialsLib; manages the global and the local
+material library. Supports NIST standard materials plus user defined compound
+and mixture materials, and provides CRUD and serialisation for them.
 """
 
 from typing import Optional, List, Dict, Tuple
@@ -12,20 +12,20 @@ from enum import Enum
 
 
 class MatCategory(Enum):
-    """材料类别，对应 C++ EMaterial::MatCate"""
-    CUSTOM = "Custom"       # 自定义元素
-    COMPOUND = "Compound"   # 化合物（原子比）
-    MIXTURE = "Mixture"     # 混合物（质量比）
-    NO_CATE = "NoCate"      # 未分类
+    """Material category, mirroring C++ EMaterial::MatCate"""
+    CUSTOM = "Custom"       # user defined element
+    COMPOUND = "Compound"   # compound (atomic ratio)
+    MIXTURE = "Mixture"     # mixture (mass ratio)
+    NO_CATE = "NoCate"      # uncategorised
 
 
 @dataclass
 class CompoundItem:
-    """化合物组成元素项，对应 C++ CompoundItem"""
-    ratio: int              # 原子个数比
-    element_name: str       # 元素名称/符号
-    z: float                # 原子序数
-    atom: float             # 原子量
+    """Constituent element of a compound, mirroring C++ CompoundItem"""
+    ratio: int              # number-of-atoms ratio
+    element_name: str       # element name / symbol
+    z: float                # atomic number
+    atom: float             # atomic weight
 
     @staticmethod
     def from_dict(data: dict) -> 'CompoundItem':
@@ -47,11 +47,11 @@ class CompoundItem:
 
 @dataclass
 class MixtureItem:
-    """混合物组成元素项，对应 C++ MixtureItem"""
-    ratio: float            # 质量比（浮点数）
-    element_name: str       # 元素名称/符号
-    z: float                # 原子序数
-    atom: float             # 原子量
+    """Constituent element of a mixture, mirroring C++ MixtureItem"""
+    ratio: float            # mass ratio (floating point)
+    element_name: str       # element name / symbol
+    z: float                # atomic number
+    atom: float             # atomic weight
 
     @staticmethod
     def from_dict(data: dict) -> 'MixtureItem':
@@ -73,12 +73,12 @@ class MixtureItem:
 
 @dataclass
 class CustomElement:
-    """自定义元素，对应 C++ CustomElement"""
-    mat_id: str             # 唯一标识符
-    name: str               # 元素名称，如"Hydrogen"
-    symbol: str             # 元素符号，如"H"
-    number: int             # 原子序数 Z
-    quality: float          # 原子质量
+    """User defined element, mirroring C++ CustomElement"""
+    mat_id: str             # unique identifier
+    name: str               # element name, e.g. "Hydrogen"
+    symbol: str             # element symbol, e.g. "H"
+    number: int             # atomic number Z
+    quality: float          # atomic mass
 
     def __post_init__(self):
         self._mat_cate = MatCategory.CUSTOM
@@ -110,12 +110,12 @@ class CustomElement:
 
 @dataclass
 class CompoundMaterial:
-    """化合物材料，对应 C++ CompoundMaterial"""
-    mat_id: str             # 唯一标识符
-    mat_name: str           # 材料名称
-    density: float          # 密度
-    unit: str = "g/cm3"     # 密度单位
-    items: List[CompoundItem] = field(default_factory=list)  # 组成元素（原子比）
+    """Compound material, mirroring C++ CompoundMaterial"""
+    mat_id: str             # unique identifier
+    mat_name: str           # material name
+    density: float          # density
+    unit: str = "g/cm3"     # density unit
+    items: List[CompoundItem] = field(default_factory=list)  # constituents (atomic ratio)
 
     def __post_init__(self):
         self._mat_cate = MatCategory.COMPOUND
@@ -147,12 +147,12 @@ class CompoundMaterial:
 
 @dataclass
 class MixtureMaterial:
-    """混合物材料，对应 C++ MixtureMaterial"""
-    mat_id: str             # 唯一标识符
-    mat_name: str           # 材料名称
-    density: float          # 密度
-    unit: str = "g/cm3"     # 密度单位
-    items: List[MixtureItem] = field(default_factory=list)  # 组成元素（质量比）
+    """Mixture material, mirroring C++ MixtureMaterial"""
+    mat_id: str             # unique identifier
+    mat_name: str           # material name
+    density: float          # density
+    unit: str = "g/cm3"     # density unit
+    items: List[MixtureItem] = field(default_factory=list)  # constituents (mass ratio)
 
     def __post_init__(self):
         self._mat_cate = MatCategory.MIXTURE
@@ -184,19 +184,19 @@ class MixtureMaterial:
 
 class MaterialsLib:
     """
-    材料库管理器（单例）
+    Material library manager (singleton)
 
-    对应 C++ MaterialsLib，管理：
-    - 自定义元素 (CustomElement)
-    - 化合物材料 (CompoundMaterial) -- 原子比
-    - 混合物材料 (MixtureMaterial) -- 质量比
-    - NIST 全局材料选择状态
+    Python counterpart of the C++ MaterialsLib, managing:
+    - user defined elements (CustomElement)
+    - compound materials (CompoundMaterial) -- atomic ratio
+    - mixture materials (MixtureMaterial) -- mass ratio
+    - the selection state of the global NIST material list
 
-    控制标记：
-    - GDML_OUTPUT_ENABLED: 设为 False 可关闭保存时 GDML 打印输出
+    Control flags:
+    - GDML_OUTPUT_ENABLED: set to False to stop the GDML printout on save
     """
 
-    # ---- 控制标记 ----
+    # ---- control flags ----
     GDML_OUTPUT_ENABLED: bool = True
 
     _instance: Optional['MaterialsLib'] = None
@@ -212,35 +212,35 @@ class MaterialsLib:
             return
         self._initialized = True
 
-        # ---- 局部材料库 ----
+        # ---- local material library ----
         self._cust_ele_list: Dict[str, CustomElement] = {}      # id -> CustomElement
         self._comp_list: Dict[str, CompoundMaterial] = {}       # id -> CompoundMaterial
         self._mix_list: Dict[str, MixtureMaterial] = {}         # id -> MixtureMaterial
 
-        # ---- 全局材料库选择状态 ----
-        self._ele_left_list: List[str] = []     # 全局所有可用元素名称
-        self._ele_right_list: List[str] = []    # 已选中的元素名称
-        self._nist_left_list: List[str] = []    # 全局所有 NIST 材料名称
-        self._nist_right_list: List[str] = []   # 已选中的 NIST 材料名称
+        # ---- selection state of the global material library ----
+        self._ele_left_list: List[str] = []     # all available element names
+        self._ele_right_list: List[str] = []    # element names already selected
+        self._nist_left_list: List[str] = []    # all available NIST material names
+        self._nist_right_list: List[str] = []   # NIST material names already selected
 
-        # ---- 内部状态跟踪 ----
+        # ---- internal state tracking ----
         self._counter_id = 0
         self._curr_mat_id: str = ""
         self._curr_mat_cate: MatCategory = MatCategory.NO_CATE
         self._add_flag: bool = True
         self._add_item_flag: bool = False
 
-        # 初始化默认数据
+        # Initialise the default data.
         self._init_default_materials()
         self._init_default_local_materials()
 
-    # ========== ID 生成 ==========
+    # ========== ID generation ==========
 
     def _next_id(self) -> str:
         self._counter_id += 1
         return f"mat_{self._counter_id}"
 
-    # ========== 自定义元素 CRUD ==========
+    # ========== custom element CRUD ==========
 
     def get_custom_element(self, mat_id: str) -> Optional[CustomElement]:
         return self._cust_ele_list.get(mat_id)
@@ -259,7 +259,7 @@ class MaterialsLib:
     def delete_custom_element(self, mat_id: str) -> bool:
         return self._cust_ele_list.pop(mat_id, None) is not None
 
-    # ========== 化合物 CRUD ==========
+    # ========== compound CRUD ==========
 
     def get_compound(self, mat_id: str) -> Optional[CompoundMaterial]:
         return self._comp_list.get(mat_id)
@@ -278,7 +278,7 @@ class MaterialsLib:
     def delete_compound(self, mat_id: str) -> bool:
         return self._comp_list.pop(mat_id, None) is not None
 
-    # ========== 混合物 CRUD ==========
+    # ========== mixture CRUD ==========
 
     def get_mixture(self, mat_id: str) -> Optional[MixtureMaterial]:
         return self._mix_list.get(mat_id)
@@ -297,10 +297,10 @@ class MaterialsLib:
     def delete_mixture(self, mat_id: str) -> bool:
         return self._mix_list.pop(mat_id, None) is not None
 
-    # ========== 通用材料操作 ==========
+    # ========== generic material operations ==========
 
     def get_all_local_materials(self) -> List[object]:
-        """获取所有局部材料（用于 UI 列表展示）"""
+        """Get every local material (used by the UI list)."""
         result: List[object] = []
         result.extend(self._cust_ele_list.values())
         result.extend(self._comp_list.values())
@@ -308,7 +308,7 @@ class MaterialsLib:
         return result
 
     def get_local_material_names(self) -> List[str]:
-        """获取所有局部材料名称"""
+        """Get the names of every local material."""
         names = []
         for ele in self._cust_ele_list.values():
             names.append(ele.name)
@@ -319,7 +319,7 @@ class MaterialsLib:
         return names
 
     def delete_material(self, mat_id: str) -> bool:
-        """按 ID 删除任意类型的材料"""
+        """Delete any kind of material by ID."""
         return (self._cust_ele_list.pop(mat_id, None) is not None
                 or self._comp_list.pop(mat_id, None) is not None
                 or self._mix_list.pop(mat_id, None) is not None)
@@ -345,11 +345,11 @@ class MaterialsLib:
     @staticmethod
     def to_gdml_string(mat) -> str:
         """
-        将局部材料转换为验证用 GDML 格式字符串。
+        Convert a local material into a GDML string used for validation.
 
-        格式参考：
-          化合物: <material name="Water" formula="H2O"><D value="1.0"/><composite n="2" ref="H"/><composite n="1" ref="O"/></material>
-          混合物: <material name="Air"><D value="0.00129"/><fraction n="0.7" ref="N"/><fraction n="0.3" ref="O"/></material>
+        Format reference:
+          compound: <material name="Water" formula="H2O"><D value="1.0"/><composite n="2" ref="H"/><composite n="1" ref="O"/></material>
+          mixture:  <material name="Air"><D value="0.00129"/><fraction n="0.7" ref="N"/><fraction n="0.3" ref="O"/></material>
         """
         import xml.etree.ElementTree as ET
         from xml.dom import minidom
@@ -399,10 +399,10 @@ class MaterialsLib:
 
         return ""
 
-    # ========== JSON 持久化 ==========
+    # ========== JSON persistence ==========
 
     def local_materials_to_dict(self) -> dict:
-        """所有局部材料 → 可序列化字典（custom_elements/compounds/mixtures）。"""
+        """All local materials -> serialisable dict (custom_elements/compounds/mixtures)."""
         return {
             "custom_elements": [e.to_dict() for e in self._cust_ele_list.values()],
             "compounds": [c.to_dict() for c in self._comp_list.values()],
@@ -410,7 +410,7 @@ class MaterialsLib:
         }
 
     def save_local_materials_to_json(self, filepath: str) -> bool:
-        """将所有的局部材料保存为 JSON 文件。"""
+        """Save every local material to a JSON file."""
         import json
         data = self.local_materials_to_dict()
         try:
@@ -421,7 +421,7 @@ class MaterialsLib:
             return False
 
     def load_local_materials_from_json(self, filepath: str) -> int:
-        """从 JSON 文件加载局部材料，覆盖当前库。"""
+        """Load local materials from a JSON file, overwriting the current library."""
         import json
         self._cust_ele_list.clear()
         self._comp_list.clear()
@@ -447,10 +447,11 @@ class MaterialsLib:
             return 0
 
     def _next_unique_id(self, taken: set) -> str:
-        """同 ``_next_id()``，但保证不与 ``taken`` 中的 id 冲突。
+        """Same as ``_next_id()`` but guaranteed not to clash with an id in ``taken``.
 
-        ``add_*`` 只在 mat_id 为空时分配 id，分配前不检查冲突，因此当
-        ``_counter_id`` 落后于已加载的 id 时会静默覆盖已有材料。
+        ``add_*`` only allocates an id when mat_id is empty and does not check
+        for clashes first, so a ``_counter_id`` that lags behind the already
+        loaded ids would silently overwrite existing materials.
         """
         while True:
             mat_id = self._next_id()
@@ -458,16 +459,17 @@ class MaterialsLib:
                 return mat_id
 
     def merge_local_materials_from_dict(self, data: dict) -> Tuple[int, int]:
-        """并入局部材料，现有条目一律保留。
+        """Merge local materials in; existing entries are always kept.
 
-        同名条目跳过（不覆盖当前库中的定义）；来源 id 全部丢弃后重新
-        分配，避免不同项目导出的 ``mat_1`` 互相覆盖。
+        Entries with a duplicate name are skipped (the definition already in
+        the library wins); all source ids are dropped and reallocated, so the
+        ``mat_1`` exported by different projects cannot overwrite each other.
 
         Args:
-            data: 含 custom_elements / compounds / mixtures 的字典。
+            data: dict containing custom_elements / compounds / mixtures.
 
         Returns:
-            ``(added, skipped)``。
+            ``(added, skipped)``.
         """
         if not isinstance(data, dict):
             return 0, 0
@@ -511,7 +513,7 @@ class MaterialsLib:
         return added, skipped
 
     def get_mat_cate_by_id(self, mat_id: str) -> MatCategory:
-        """根据 ID 获取材料分类"""
+        """Get the material category from an ID."""
         if mat_id in self._cust_ele_list:
             return MatCategory.CUSTOM
         if mat_id in self._comp_list:
@@ -520,7 +522,7 @@ class MaterialsLib:
             return MatCategory.MIXTURE
         return MatCategory.NO_CATE
 
-    # ========== 全局库选择状态 ==========
+    # ========== global library selection state ==========
 
     def get_ele_left_list(self) -> List[str]:
         return self._ele_left_list
@@ -546,7 +548,7 @@ class MaterialsLib:
     def set_nist_right_list(self, names: List[str]):
         self._nist_right_list = names[:]
 
-    # ========== 内部状态 ==========
+    # ========== internal state ==========
 
     def set_curr_mat_id(self, mat_id: str):
         self._curr_mat_id = mat_id
@@ -560,14 +562,14 @@ class MaterialsLib:
     def get_add_flag(self) -> bool:
         return self._add_flag
 
-    # ========== 元素数据 ==========
+    # ========== element data ==========
 
-    # 从 element.xml 加载的全部元素数据：symbol -> (Z, atom)
+    # All element data loaded from element.xml: symbol -> (Z, atom)
     _ELEMENT_DB: Dict[str, Tuple[float, float]] = {}
 
     @classmethod
     def load_elements_from_xml(cls, xml_path: str) -> int:
-        """从 element.xml 加载元素数据。"""
+        """Load the element data from element.xml."""
         import xml.etree.ElementTree as ET
         count = 0
         cls._ELEMENT_DB.clear()
@@ -592,19 +594,19 @@ class MaterialsLib:
 
     @staticmethod
     def get_z_and_atom_by_element_name(name: str) -> Tuple[float, float]:
-        """根据元素名称查询原子序数和原子量"""
+        """Look up the atomic number and atomic weight of an element name."""
         return MaterialsLib._ELEMENT_DB.get(name, (0, 0.0))
 
     @classmethod
     def get_all_element_symbols(cls) -> List[str]:
-        """获取所有可用元素符号（按原子序数排序）"""
+        """Get every available element symbol, sorted by atomic number."""
         return sorted(cls._ELEMENT_DB.keys(), key=lambda s: cls._ELEMENT_DB[s][0])
 
-    # ========== 材料查找 ==========
+    # ========== material lookup ==========
 
     def get_material_by_name(self, mat_name: str):
-        """根据名称查找材料（NIST / 自定义元素 / 化合物 / 混合物）"""
-        # 查找局部库
+        """Look a material up by name (NIST / custom element / compound / mixture)."""
+        # Search the local library first.
         for ele in self._cust_ele_list.values():
             if ele.name == mat_name or ele.symbol == mat_name:
                 return ele
@@ -614,19 +616,19 @@ class MaterialsLib:
         for mat in self._mix_list.values():
             if mat.mat_name == mat_name:
                 return mat
-        # 查找 NIST 列表
+        # Look in the NIST list.
         if mat_name in self._nist_right_list:
             return {"name": mat_name, "category": "NIST"}
         return None
 
     def get_all_global_materials(self):
-        """获取所有选中的 NIST 材料名称列表（兼容旧接口）"""
+        """Get the names of all selected NIST materials (legacy interface)."""
         return self._nist_right_list[:]
 
-    # ========== 默认 NIST 材料 ==========
+    # ========== default NIST materials ==========
 
     def _init_default_materials(self):
-        """初始化默认 NIST 材料（7 种常用材料作为 fallback）"""
+        """Initialise the default NIST materials (7 common ones as a fallback)."""
         defaults = [
             ("G4_AIR", 0.001205, "Air (dry, near sea level)"),
             ("G4_Al", 2.699, "Aluminum"),
@@ -637,7 +639,7 @@ class MaterialsLib:
             ("G4_Galactic", 1e-25, "Galactic vacuum"),
         ]
         self._nist_left_list = [name for name, _, _ in defaults]
-        # 默认全部选中
+        # Select all of them by default.
         self._nist_right_list = self._nist_left_list[:]
 
     def _init_default_local_materials(self):
@@ -672,13 +674,13 @@ class MaterialsLib:
         self.add_mixture(air)
 
     def load_nist_from_file(self, filepath: str) -> int:
-        """从 nist.txt 加载所有 G4_ 材料到全局 NIST 列表。
+        """Load every G4_ material from nist.txt into the global NIST list.
 
         Args:
-            filepath: nist.txt 文件路径。
+            filepath: path of nist.txt.
 
         Returns:
-            加载的材料数量。
+            number of materials loaded.
         """
         loaded = []
         try:
@@ -697,10 +699,10 @@ class MaterialsLib:
 
         return len(loaded)
 
-    # ========== 序列化 ==========
+    # ========== serialisation ==========
 
     def clear(self):
-        """清空所有材料数据"""
+        """Clear all material data."""
         self._cust_ele_list.clear()
         self._comp_list.clear()
         self._mix_list.clear()
@@ -712,7 +714,7 @@ class MaterialsLib:
         self._init_default_local_materials()
 
     def to_dict(self) -> dict:
-        """序列化为字典"""
+        """Serialise to a dict."""
         return {
             'customElements': {k: v.to_dict() for k, v in self._cust_ele_list.items()},
             'compounds': {k: v.to_dict() for k, v in self._comp_list.items()},
@@ -724,7 +726,7 @@ class MaterialsLib:
         }
 
     def from_dict(self, data: dict):
-        """从字典恢复数据"""
+        """Restore the data from a dict."""
         self.clear()
         for k, v in data.get('customElements', {}).items():
             self._cust_ele_list[k] = CustomElement.from_dict(v)

@@ -22,7 +22,7 @@ os.environ["QT_LOGGING_RULES"] = ("qt.qpa.windows.warning=false;"
 # This prevents the system from replacing our window with a white ghost
 # overlay when the main thread is briefly blocked (e.g. during OCC I/O).
 # Any OCC blocking operation will simply pause the UI without triggering
-# the "无响应" / "Not Responding" indicator.
+# the "Not Responding" indicator.
 try:
     ctypes.windll.user32.DisableProcessWindowsGhosting()
 except Exception:

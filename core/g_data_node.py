@@ -1,9 +1,10 @@
 """
-GDataNode - 几何数据节点
+GDataNode - geometry data node
 
-对应 C++ 版 GDataNode，负责封装几何数据及其处理逻辑。
-每个节点可以是根节点、STEP 文件节点或几何实体节点，
-包含对应的 TopoDS_Shape、AIS 交互对象、颜色、材料等信息。
+Python counterpart of the C++ GDataNode; wraps geometry data and the logic
+that operates on it. A node can be the root, a STEP file node or a geometry
+entity node, and carries its TopoDS_Shape, AIS interactive object, colour,
+material and related attributes.
 """
 
 from enum import Enum
@@ -16,7 +17,7 @@ from PyQt6.QtCore import QObject, pyqtSignal
 
 
 class NodeType(Enum):
-    """节点类型，对应 C++ GEODATACENTER::NodeType"""
+    """Node type, mirroring C++ GEODATACENTER::NodeType"""
     DONT_CARE = 0
     ROOT_NODE = 1
     STEP_FILE = 2
@@ -26,22 +27,22 @@ class NodeType(Enum):
 
 class GDataNode(QObject):
     """
-    几何数据节点
+    Geometry data node
 
-    封装几何树中的一个节点，包含形状数据、AIS对象、颜色、材料等信息。
-    节点可以包含子节点，形成树形结构。
+    Wraps one node of the geometry tree: shape data, AIS object, colour,
+    material and so on. A node may hold children, forming the tree shape.
     """
 
-    # 信号：节点数据发生变化
+    # Signal: the node data changed
     data_changed = pyqtSignal()
 
     def __init__(self, node_type: NodeType = NodeType.DONT_CARE, name: str = ""):
         """
-        初始化几何数据节点
+        Initialise a geometry data node.
 
         Args:
-            node_type: 节点类型
-            name: 节点名称
+            node_type: node type
+            name: node name
         """
         super().__init__()
         self._node_type = node_type
@@ -58,7 +59,7 @@ class GDataNode(QObject):
         self._children: List['GDataNode'] = []
         self._visible: bool = True
 
-    # ---- 属性 ----
+    # ---- properties ----
 
     @property
     def node_type(self) -> NodeType:
@@ -78,7 +79,7 @@ class GDataNode(QObject):
 
     @property
     def shape(self) -> Optional[TopoDS_Shape]:
-        """获取几何形状"""
+        """Get the geometry shape."""
         return self._shape
 
     @shape.setter
@@ -87,7 +88,7 @@ class GDataNode(QObject):
 
     @property
     def ais_shape(self) -> Optional[AIS_Shape]:
-        """获取 AIS 可交互形状"""
+        """Get the AIS interactive shape."""
         return self._ais_shape
 
     @ais_shape.setter
@@ -96,11 +97,13 @@ class GDataNode(QObject):
 
     @property
     def base_shape(self) -> Optional[TopoDS_Shape]:
-        """导入时的形状，未施加任何位移。
+        """Shape as imported, before any displacement is applied.
 
-        只有文件节点的 transform 会用到它（core/node_transform.py）：重新
-        编辑摆放时要从这个原始形状重新算，而不是在上一次结果上叠加，这样
-        对话框里的数字始终表示"当前摆放"，Reset 也才是真的归零。
+        Only file nodes use it (core/node_transform.py): when the placement is
+        edited again the transform has to be recomputed from this original
+        shape rather than accumulated on the previous result, so that the
+        numbers in the dialog always mean "current placement" and Reset really
+        returns to zero.
         """
         return self._base_shape
 
@@ -110,7 +113,7 @@ class GDataNode(QObject):
 
     @property
     def transform(self):
-        """该文件节点的整体摆放（TransformSpec），未移动过则为 None。"""
+        """Overall placement (TransformSpec) of this file node; None if never moved."""
         return self._transform
 
     @transform.setter
@@ -127,7 +130,7 @@ class GDataNode(QObject):
 
     @property
     def entry_id(self) -> str:
-        """获取实体 ID，全局唯一标识"""
+        """Get the entity ID, globally unique."""
         return self._entry_id
 
     @entry_id.setter
@@ -158,7 +161,7 @@ class GDataNode(QObject):
     def visible(self, val: bool):
         self._visible = val
 
-    # ---- 树操作 ----
+    # ---- tree operations ----
 
     @property
     def parent(self) -> Optional['GDataNode']:
@@ -169,26 +172,26 @@ class GDataNode(QObject):
         return self._children.copy()
 
     def add_child(self, child: 'GDataNode'):
-        """添加子节点"""
+        """Add a child node."""
         child._parent = self
         self._children.append(child)
 
     def remove_child(self, child: 'GDataNode'):
-        """移除子节点"""
+        """Remove a child node."""
         if child in self._children:
             self._children.remove(child)
             child._parent = None
 
     def get_child_count(self) -> int:
-        """获取子节点数量"""
+        """Get the number of children."""
         return len(self._children)
 
     def is_leaf(self) -> bool:
-        """是否为叶子节点"""
+        """Whether this node is a leaf."""
         return len(self._children) == 0
 
     def get_all_descendants(self) -> List['GDataNode']:
-        """递归获取所有子孙节点"""
+        """Recursively collect every descendant node."""
         result = []
         for child in self._children:
             result.append(child)
@@ -196,7 +199,7 @@ class GDataNode(QObject):
         return result
 
     def get_leaf_nodes(self) -> List['GDataNode']:
-        """递归获取所有叶子节点"""
+        """Recursively collect every leaf node."""
         result = []
         for child in self._children:
             if child.is_leaf():
@@ -207,10 +210,10 @@ class GDataNode(QObject):
 
     def set_color_from_qcolor(self, qcolor):
         """
-        从 QColor 设置 OCCT 颜色
+        Set the OCCT colour from a QColor.
 
         Args:
-            qcolor: PyQt6 QColor 对象
+            qcolor: PyQt6 QColor object
         """
         r = qcolor.redF()
         g = qcolor.greenF()
