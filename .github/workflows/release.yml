@@ -54,15 +54,15 @@ jobs:
           7z a ../${{ matrix.artifact_name }} CAD2GDML
 
       # ==================== MACOS 打包 ====================
-      - name: Build on macOS
-        if: matrix.os == 'macos-latest'
-        shell: bash -el {0}
-        run: |
-          pyinstaller --noconfirm --windowed --name CAD2GDML --exclude-module PySide6 --exclude-module PyQt5 --exclude-module PySide2 main.py
+      #- name: Build on macOS
+      #  if: matrix.os == 'macos-latest'
+      #  shell: bash -el {0}
+      #  run: |
+      #    pyinstaller --noconfirm --windowed --name CAD2GDML --exclude-module PySide6 --exclude-module PyQt5 --exclude-module PySide2 main.py
           
           # Mac 生成的是 .app 文件夹，必须压缩成 zip 才能上传
-          cd dist
-          zip -r ../${{ matrix.artifact_name }} CAD2GDML.app
+      #    cd dist
+      #    zip -r ../${{ matrix.artifact_name }} CAD2GDML.app
 
       # ==================== LINUX 打包 (AppImage) ====================
       - name: Build on Linux
