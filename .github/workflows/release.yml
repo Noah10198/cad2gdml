@@ -47,7 +47,7 @@ jobs:
         shell: bash -el {0}
         run: |
           # 使用 --onedir 模式（比 --onefile 更稳定，不容易闪退）
-          pyinstaller --noconfirm --windowed --name CAD2GDML main.py
+          pyinstaller --noconfirm --windowed --name CAD2GDML --exclude-module PySide6 --exclude-module PyQt5 --exclude-module PySide2 main.py
           
           # 将生成的文件夹压缩成 zip
           cd dist
@@ -58,7 +58,7 @@ jobs:
         if: matrix.os == 'macos-latest'
         shell: bash -el {0}
         run: |
-          pyinstaller --noconfirm --windowed --name CAD2GDML main.py
+          pyinstaller --noconfirm --windowed --name CAD2GDML --exclude-module PySide6 --exclude-module PyQt5 --exclude-module PySide2 main.py
           
           # Mac 生成的是 .app 文件夹，必须压缩成 zip 才能上传
           cd dist
@@ -74,7 +74,7 @@ jobs:
           sudo apt-get install -y libgl1-mesa-glx libxkbcommon-x11-0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1 libxcb-randr0 libxcb-render-util0 libxcb-xinerama0 libxcb-xinput0 libxcb-shape0
           
           # 2. 打包成目录
-          pyinstaller --noconfirm --name CAD2GDML main.py
+          pyinstaller --noconfirm --name CAD2GDML --collect-all PyQt6 --exclude-module PySide6 --exclude-module PyQt5 --exclude-module PySide2 main.py
           
           # 3. 准备 AppImage 工具
           wget -c https://github.com/linuxdeploy/linuxdeploy/releases/download/continuous/linuxdeploy-x86_64.AppImage
