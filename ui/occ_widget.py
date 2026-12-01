@@ -4,7 +4,7 @@ WidgetOCC - OCC 3D display widget.
 Wraps Open CASCADE's 3D display pipeline using pythonocc-core.
 Provides CAD model visualization with interactive controls:
 - Mouse: left rotate, middle pan, wheel zoom
-- Graduated trihedron (bottom-left)
+- Graduated trihedron (the ruler) plus a corner XYZ axis
 - Origin markers with RGB coordinate lines
 """
 
@@ -19,21 +19,28 @@ load_backend("pyqt6")
 
 from OCC.Core.AIS import (
     AIS_InteractiveContext, AIS_Shape, AIS_Shaded, AIS_WireFrame,
-    AIS_Point, AIS_TextLabel
+    AIS_Point, AIS_TextLabel,
+    AIS_SelectionScheme_Replace, AIS_SOP_NothingSelected
 )
 from OCC.Core.Geom import Geom_CartesianPoint
-from OCC.Core.gp import gp_Pnt
+from OCC.Core.gp import gp_Dir, gp_Pln, gp_Pnt, gp_Trsf, gp_Vec
 from OCC.Core.Quantity import (
     Quantity_Color, Quantity_NOC_RED, Quantity_NOC_GREEN,
-    Quantity_NOC_BLUE1, Quantity_NOC_GRAY, Quantity_NOC_GOLD,
-    Quantity_NOC_BLACK, Quantity_NOC_WHITE, Quantity_NOC_YELLOW,
+    Quantity_NOC_BLUE1, Quantity_NOC_GRAY,
+    Quantity_NOC_WHITE, Quantity_NOC_YELLOW,
     Quantity_TOC_RGB
 )
 from OCC.Core.Graphic3d import (
-    Graphic3d_GraduatedTrihedron
+    Graphic3d_Camera, Graphic3d_ClipPlane, Graphic3d_GraduatedTrihedron,
+    Graphic3d_Vec2i
 )
 from OCC.Core.Aspect import Aspect_TOTP_LEFT_LOWER
-from OCC.Core.V3d import V3d_ZBUFFER
+from OCC.Core.V3d import (
+    V3d_ZBUFFER, V3d_X, V3d_Y, V3d_Z,
+    V3d_TypeOfOrientation_Zup_Front,
+    V3d_TypeOfOrientation_Zup_Right,
+    V3d_TypeOfOrientation_Zup_Top,
+)
 from OCC.Core.BRepBuilderAPI import BRepBuilderAPI_MakeEdge
 from OCC.Core.TopoDS import TopoDS_Compound, TopoDS_Shape
 from OCC.Core.BRep import BRep_Builder
@@ -58,6 +65,59 @@ class ViewMode:
 HIGHLIGHT_COLOR = Quantity_Color(Quantity_NOC_YELLOW)
 HIGHLIGHT_TRANSPARENCY = 0.0
 
+# Letter colour of the corner XYZ axis and of the origin label. The arrows keep
+# the conventional red/green/blue in both themes; only the text has to flip,
+# because OCCT paints the whole triedron -- arrows *and* letters -- in the one
+# colour handed to TriedronDisplay (it used to be gold, which on the light
+# background read as pale yellow on near-white). On the light background the
+# letters are plain black: the near-black that was tried first still read as
+# grey at this size, partly because the glyphs are thin.
+TRITEDRON_TEXT_DARK = Quantity_Color(0.96, 0.96, 0.96, Quantity_TOC_RGB)
+TRITEDRON_TEXT_LIGHT = Quantity_Color(0.0, 0.0, 0.0, Quantity_TOC_RGB)
+
+# Face boundaries drawn by the Edges switch. One shade for both themes: the parts
+# are pastel-coded, so a neutral dark reads on every one of them.
+EDGE_COLOR = Quantity_Color(0.20, 0.20, 0.24, Quantity_TOC_RGB)
+
+# View presets, as the orientation whose axis points at the camera. Z is up, so
+# these are the Zup variants: they set the up direction as well as the direction
+# of view, which a bare SetProj(x, y, z) would leave to whatever it was before.
+VIEW_PRESETS = {
+    "X": V3d_TypeOfOrientation_Zup_Right,
+    "Y": V3d_TypeOfOrientation_Zup_Front,
+    "Z": V3d_TypeOfOrientation_Zup_Top,
+}
+
+# How far the pointer may travel with the button down and still count as a
+# click. Without a threshold every press turned into a rotation on the first
+# mouse-move event -- a real click always jitters a pixel or two -- so the
+# click never reached the picking code at all.
+CLICK_TOLERANCE = 3
+
+# What a cut part is filled with. Neutral grey: the parts are pastel-coded, and
+# a cap in the part's own colour would read as solid material behind the cut.
+CLIP_CAP_COLOR = Quantity_Color(0.60, 0.60, 0.64, Quantity_TOC_RGB)
+
+# The three cut directions: the index of the coordinate the plane is
+# perpendicular to, and the normal that points into the half being removed. All
+# three keep the low side, so the depth slider means the same thing for each.
+CLIP_AXES = {
+    "X": (0, gp_Dir(-1.0, 0.0, 0.0)),
+    "Y": (1, gp_Dir(0.0, -1.0, 0.0)),
+    "Z": (2, gp_Dir(0.0, 0.0, -1.0)),
+}
+
+# The axis grows with this: it scales the arrows, and it is a fraction of the
+# viewport, so the corner marker keeps its proportions at any window size. The
+# letters do *not* follow it -- OCCT draws them at a size of its own, and no API
+# reaches that height (Prs3d_TextAspect.SetHeight is accepted but ignored).
+TRITEDRON_SCALE = 0.18
+
+# Face of the letters. OCCT's default is a hairline font that reads as a grey
+# smudge on the light background; Arial is what gdmlEditor's captions look like
+# (those are VTK text, 24 px, ordinary sans-serif).
+TRITEDRON_FONT = "Arial"
+
 
 class WidgetOCC(QWidget):
     """OCC 3D display widget with OCC 3D viewport."""
@@ -79,7 +139,11 @@ class WidgetOCC(QWidget):
 
         self._view_operation = 0
         self._last_mouse_pos: Optional[QPoint] = None
+        self._press_pos: Optional[QPoint] = None
         self._current_mode = AIS_Shaded
+        # The cutting plane of the view bar's Clip switch, built on first use and
+        # then only moved: adding a plane to the view rebuilds every presentation.
+        self._clip_plane = None
 
         self._axis_origin: Optional[AIS_Point] = None
         self._axis_origin_lines: List[AIS_Shape] = []
@@ -139,14 +203,7 @@ class WidgetOCC(QWidget):
                 self._native_window_id = current_win_id
                 self._inited = True
                 self._init_axis()
-                try:
-                    self.View.TriedronDisplay(
-                        Aspect_TOTP_LEFT_LOWER,
-                        Quantity_Color(Quantity_NOC_GOLD),
-                        0.08, V3d_ZBUFFER
-                    )
-                except Exception:
-                    pass
+                self._show_triedron()
                 self._re_display_all_stored_shapes()
             except Exception as e:
                 print(f"[OCC] Re-init failed: {e}", flush=True)
@@ -164,6 +221,14 @@ class WidgetOCC(QWidget):
             else:
                 self.View.SetBackgroundColor(
                     Quantity_Color(0.95, 0.95, 0.95, Quantity_TOC_RGB))
+            # Arrow colours are readable on both backgrounds, the letters are not:
+            # re-tint them for the theme that is now in force.
+            trihedron = self.View.Trihedron()
+            if trihedron is not None:
+                trihedron.SetLabelsColor(self._triedron_text_color())
+            if self._axis_origin_label is not None:
+                self._axis_origin_label.SetColor(self._triedron_text_color())
+                self.Context.Redisplay(self._axis_origin_label, False)
             self.View.Update()
         except Exception:
             pass
@@ -231,6 +296,56 @@ class WidgetOCC(QWidget):
         self._ensure_display_valid()
         return self._display.View
 
+    def _triedron_text_color(self) -> Quantity_Color:
+        """Letter colour for the corner XYZ axis, readable on the current background."""
+        return TRITEDRON_TEXT_DARK if self._dark_bg else TRITEDRON_TEXT_LIGHT
+
+    def _tighten_triedron_labels(self, trihedron):
+        """Put the X/Y/Z letters in a normal sans-serif face.
+
+        V3d_Trihedron carries one Prs3d_TextAspect per axis -- LabelAspect(axe)
+        -- and its font is a real knob: OCCT's default face has hairline strokes
+        that read as a grey smudge in black on the light background. Its height
+        is not: OCCT sizes these glyphs itself, so only the whole-axis scale
+        moves them. Weight is not reachable either, the setter wants a
+        Font_FontAspect enum and this pythonocc build ships no Font module.
+        """
+        try:
+            for axe in (V3d_X, V3d_Y, V3d_Z):
+                trihedron.LabelAspect(axe).SetFont(TRITEDRON_FONT)
+        except Exception as e:
+            print(f"[OCC] triedron label font: {e}", flush=True)
+
+    def _show_triedron(self):
+        """Set up the XYZ axis in the bottom-left corner.
+
+        V3d_View.TriedronDisplay takes a single colour for the whole axis, so
+        arrows and letters end up the same shade -- it was gold, which reads as
+        pale yellow on the light background. The axis is created here and then
+        restyled: the arrows keep the conventional red/green/blue, the letters
+        take a colour that contrasts with the current background, and they are
+        re-faced in bold Arial so they stay legible at this size.
+        """
+        try:
+            self.View.TriedronDisplay(
+                Aspect_TOTP_LEFT_LOWER,
+                Quantity_Color(Quantity_NOC_WHITE),
+                TRITEDRON_SCALE, V3d_ZBUFFER
+            )
+            trihedron = self.View.Trihedron()
+            if trihedron is not None:
+                # Font first: SetLabelsColor() invalidates the presentation, so
+                # the rebuild that follows picks up the new face as well.
+                self._tighten_triedron_labels(trihedron)
+                trihedron.SetArrowsColor(
+                    Quantity_Color(Quantity_NOC_RED),
+                    Quantity_Color(Quantity_NOC_GREEN),
+                    Quantity_Color(Quantity_NOC_BLUE1))
+                trihedron.SetLabelsColor(self._triedron_text_color())
+            self.View.Redraw()
+        except Exception as e:
+            print(f"[OCC] triedron error: {e}", flush=True)
+
     def _init_axis(self):
         if not self._ensure_display_valid():
             return
@@ -245,7 +360,7 @@ class WidgetOCC(QWidget):
             self._axis_origin_label = AIS_TextLabel()
             self._axis_origin_label.SetText("O")
             self._axis_origin_label.SetPosition(gp_Pnt(0, 0, 0))
-            self._axis_origin_label.SetColor(Quantity_Color(1.0, 1.0, 1.0, Quantity_TOC_RGB))
+            self._axis_origin_label.SetColor(self._triedron_text_color())
             try:
                 self._axis_origin_label.SetFont("Arial")
                 self._axis_origin_label.SetHeight(20)
@@ -485,6 +600,143 @@ class WidgetOCC(QWidget):
         except Exception:
             pass
 
+    # ---- Display switches (the view bar under the viewport) ----
+
+    def _model_shapes(self) -> list:
+        """The AIS_Shape objects on screen, without the axis furniture."""
+        return [ais for ais in self._displayed_shapes.values()
+                if isinstance(ais, AIS_Shape)]
+
+    def set_edges_visible(self, visible: bool):
+        """Draw or hide the face boundaries of every part.
+
+        AIS_Shaded leaves them off, so the toggle has to bring its own aspect:
+        the shape's own colour would draw the boundary invisibly on the face of
+        the same colour.
+        """
+        if not self._ensure_display_valid():
+            return
+        try:
+            for ais in self._model_shapes():
+                drawer = ais.Attributes()
+                drawer.SetFaceBoundaryDraw(visible)
+                if visible:
+                    drawer.SetupOwnFaceBoundaryAspect()
+                    drawer.FaceBoundaryAspect().SetColor(EDGE_COLOR)
+                self.Context.Redisplay(ais, False)
+            self.Context.UpdateCurrentViewer()
+        except Exception as e:
+            print(f"[OCC] set_edges_visible error: {e}", flush=True)
+
+    def set_transparency(self, value: float):
+        """Set the transparency of every part at once."""
+        if not self._ensure_display_valid():
+            return
+        try:
+            for ais in self._model_shapes():
+                ais.SetTransparency(value)
+            self.Context.UpdateCurrentViewer()
+        except Exception as e:
+            print(f"[OCC] set_transparency error: {e}", flush=True)
+
+    def set_explode_offset(self, ais_shape: AIS_Shape, offset):
+        """Draw one part shifted by `offset`, or in place when it is None.
+
+        This is a local transformation on the presentation, not a change to the
+        shape: `ais_shape.Shape()` stays the real geometry, which is what the
+        bounding box panel, the interference check and the export read.
+        """
+        if ais_shape is None:
+            return
+        if not self._ensure_display_valid():
+            return
+        try:
+            trsf = gp_Trsf()
+            if offset is not None:
+                trsf.SetTranslation(gp_Vec(offset[0], offset[1], offset[2]))
+            ais_shape.SetLocalTransformation(trsf)
+        except Exception as e:
+            print(f"[OCC] set_explode_offset error: {e}", flush=True)
+
+    def set_view_preset(self, axis: str):
+        """Look along -X, -Y or -Z, keeping Z up, then fit the model."""
+        preset = VIEW_PRESETS.get(axis)
+        if preset is None or not self._ensure_display_valid():
+            return
+        try:
+            self.View.SetProj(preset)
+            self._display.FitAll()
+        except Exception as e:
+            print(f"[OCC] set_view_preset error: {e}", flush=True)
+
+    def set_perspective(self, enabled: bool):
+        if not self._ensure_display_valid():
+            return
+        try:
+            camera = self.View.Camera()
+            camera.SetProjectionType(
+                Graphic3d_Camera.Projection_Perspective if enabled
+                else Graphic3d_Camera.Projection_Orthographic)
+            self.Context.UpdateCurrentViewer()
+        except Exception as e:
+            print(f"[OCC] set_perspective error: {e}", flush=True)
+
+    def _model_bounds(self):
+        """Bounding box around every part on screen, or None when there is none."""
+        boxes = [box for box in
+                 (self.compute_shape_bounding_box(ais)
+                  for ais in self._model_shapes())
+                 if box is not None]
+        if not boxes:
+            return None
+        return (min(b[0] for b in boxes), min(b[1] for b in boxes),
+                min(b[2] for b in boxes), max(b[3] for b in boxes),
+                max(b[4] for b in boxes), max(b[5] for b in boxes))
+
+    def _clip_plane_object(self):
+        """The cutting plane, created on first use and then only ever moved."""
+        if self._clip_plane is None:
+            plane = Graphic3d_ClipPlane(
+                gp_Pln(gp_Pnt(0.0, 0.0, 0.0), gp_Dir(0.0, 0.0, -1.0)))
+            # Without capping the cut shows the inside of the shell, which reads
+            # as a modelling error rather than as a section.
+            plane.SetCapping(True)
+            plane.SetCappingColor(CLIP_CAP_COLOR)
+            self.View.AddClipPlane(plane)
+            self._clip_plane = plane
+        return self._clip_plane
+
+    def set_clip(self, height: Optional[float], axis: str = "Z"):
+        """Cut the model open with a plane perpendicular to `axis`.
+
+        `height` is a percentage of the model's extent along `axis`, measured
+        from its low end: 100 leaves all of it, 0 cuts it away entirely, None
+        switches the cut off. The plane belongs to the view, not to the shapes,
+        so the export, the mesh and the interference check still see whole parts.
+        """
+        if not self._ensure_display_valid():
+            return
+        try:
+            plane = self._clip_plane_object()
+            if height is None:
+                plane.SetOn(False)
+            else:
+                bounds = self._model_bounds()
+                if bounds is None:
+                    plane.SetOn(False)
+                    self.Context.UpdateCurrentViewer()
+                    return
+                index, normal = CLIP_AXES.get(axis, CLIP_AXES["Z"])
+                low, high = bounds[index], bounds[index + 3]
+                fraction = max(0.0, min(100.0, height)) / 100.0
+                point = [0.0, 0.0, 0.0]
+                point[index] = low + (high - low) * fraction
+                plane.SetEquation(gp_Pln(gp_Pnt(*point), normal))
+                plane.SetOn(True)
+            self.Context.UpdateCurrentViewer()
+        except Exception as e:
+            print(f"[OCC] set_clip error: {e}", flush=True)
+
     def highlight_shape(self, ais_shape: AIS_Shape):
         """Paint one shape in HIGHLIGHT_COLOR, remembering the look it had.
 
@@ -546,12 +798,34 @@ class WidgetOCC(QWidget):
 
     # ---- Mouse events ----
 
+    def _device_scale(self) -> float:
+        """Device pixels of OCCT's window per logical pixel of this widget."""
+        try:
+            size = self.View.Window().Size()
+            if self.width() > 0 and size[0] > 0:
+                return size[0] / float(self.width())
+        except Exception:
+            pass
+        return self.devicePixelRatioF() or 1.0
+
+    def _device_point(self, pos) -> Tuple[int, int]:
+        """Position in the pixels OCCT's window counts in.
+
+        Qt reports positions in logical pixels, the native window OCCT draws
+        into is in device pixels. On a scaled display (1.5 here) the two differ
+        by that ratio, so picking, panning and rotation with raw Qt coordinates
+        all land or move somewhere other than where the cursor is.
+        """
+        scale = self._device_scale()
+        return int(pos.x() * scale), int(pos.y() * scale)
+
     def mousePressEvent(self, event):
         if not self._ensure_display_valid():
             return
         try:
             if event.button() == Qt.MouseButton.LeftButton:
                 self._last_mouse_pos = event.position().toPoint()
+                self._press_pos = self._last_mouse_pos
                 self._view_operation = 0
             elif event.button() == Qt.MouseButton.MiddleButton:
                 self._last_mouse_pos = event.position().toPoint()
@@ -563,18 +837,33 @@ class WidgetOCC(QWidget):
         if not self._ensure_display_valid():
             return
         try:
-            rx = int(event.position().x())
-            ry = int(event.position().y())
-
             if event.button() == Qt.MouseButton.LeftButton:
                 if self._view_operation == 0:
-                    self.Context.MoveTo(rx, ry, self.View, True)
-                    self.Context.Select(True)
+                    rx, ry = self._device_point(event.position())
+                    # SelectPoint detects and selects in one call, with the
+                    # scheme saying what a click means: Replace, so the part
+                    # clicked is the only one selected. It also needs no
+                    # MoveTo first, which is what the old code was built on.
+                    status = self.Context.SelectPoint(
+                        Graphic3d_Vec2i(rx, ry), self.View,
+                        AIS_SelectionScheme_Replace)
                     self.Context.InitSelected()
-                    if self.Context.MoreSelected():
-                        selected = self.Context.SelectedInteractive()
-                        self.sig_shape_selected.emit(selected)
+                    if (status != AIS_SOP_NothingSelected
+                            and self.Context.MoreSelected()):
+                        # The pick hands back everything along the ray, nearest
+                        # first; keep only that one, or OCCT paints its own
+                        # selection colour on the parts hidden behind it.
+                        target = self.Context.SelectedInteractive()
+                        self.Context.ClearSelected(False)
+                        self.Context.SetSelected(target, True)
+                        self.sig_shape_selected.emit(target)
+                    else:
+                        # Empty space: the way to deselect is to click off the
+                        # model, so the listeners get told there is nothing.
+                        self.sig_shape_selected.emit(None)
+                    self.Context.UpdateCurrentViewer()
                 self._view_operation = 0
+                self._press_pos = None
             elif event.button() == Qt.MouseButton.MiddleButton:
                 self._view_operation = 0
         except Exception:
@@ -584,19 +873,33 @@ class WidgetOCC(QWidget):
         if not self._ensure_display_valid() or self._last_mouse_pos is None:
             return
         try:
-            rx = int(event.position().x())
-            ry = int(event.position().y())
+            rx, ry = self._device_point(event.position())
 
             buttons = event.buttons()
             if buttons & Qt.MouseButton.LeftButton:
                 if self._view_operation == 0:
-                    self.View.StartRotation(rx, ry)
+                    # A press that has not travelled yet is a click in
+                    # progress, not a rotation: rotating here would make the
+                    # release skip the pick below.
+                    if (self._press_pos is None
+                            or (event.position().toPoint()
+                                - self._press_pos).manhattanLength()
+                            <= CLICK_TOLERANCE):
+                        self._last_mouse_pos = event.position().toPoint()
+                        return
+                    # Pivot at the press, not at the position the drag has
+                    # already reached: OCCT measures the rotation from the
+                    # point it is given here, so passing the current one threw
+                    # the first move of every drag away.
+                    self.View.StartRotation(
+                        *self._device_point(self._press_pos))
                     self._view_operation = 3
                 self.View.Rotation(rx, ry)
             elif buttons & Qt.MouseButton.MiddleButton:
-                dx = int(rx - self._last_mouse_pos.x())
-                dy = int(self._last_mouse_pos.y() - ry)
-                self.View.Pan(dx, dy)
+                # Pan is in window pixels too, so the drag has to be measured
+                # in them as well or the model lags behind the cursor.
+                last_x, last_y = self._device_point(self._last_mouse_pos)
+                self.View.Pan(rx - last_x, last_y - ry)
             self._last_mouse_pos = event.position().toPoint()
         except Exception:
             pass

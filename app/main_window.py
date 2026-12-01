@@ -27,9 +27,11 @@ from core.lego_color_singleton import LegoColorSingleton
 from core.node_transform import (
     TransformSpec, rotation_centre, transformed, trsf_for,
 )
+from core.explode import explode_offsets, shape_centre
 from ui.toolbar import RibbonToolBar
 from ui.project_tree import ProjectTreeWidget, TREE_ITEM_TYPE
 from ui.occ_widget import WidgetOCC
+from ui.view_bar import ViewBar
 from ui.geo_param_widget import GeoParamWidget
 from ui.import_progress import ImportProgressDialog
 from utils.task_manager import TaskManager
@@ -52,6 +54,11 @@ from ui.transform_dialog import TransformDialog
 # and each preview re-transforms the whole import, so the edits are coalesced for
 # this long before the model is moved.
 _PREVIEW_DEBOUNCE_MS = 80
+
+# Transparency of the parts: as imported (semi-transparent, so a part inside
+# another one is not a hole in the picture) and with the view bar's switch on.
+TRANSPARENCY_NORMAL = 0.4
+TRANSPARENCY_HIGH = 0.75
 
 
 class MainWindow(QMainWindow):
@@ -166,6 +173,7 @@ class MainWindow(QMainWindow):
         self._init_toolbar()
         self._init_project_tree()
         self._init_occ_widget()
+        self._init_view_bar()
         self._init_property_panel()
         self._init_log_panel()
         self._init_layout()
@@ -297,6 +305,8 @@ class MainWindow(QMainWindow):
             self._param_widget.set_dark_theme(dark)
         if hasattr(self, '_occ_widget'):
             self._occ_widget.set_dark_theme(dark)
+        if hasattr(self, '_view_bar'):
+            self._view_bar.set_dark_theme(dark)
 
     def _toggle_theme(self):
         new_dark = not self._dark_theme
@@ -318,6 +328,14 @@ class MainWindow(QMainWindow):
 
     def _init_occ_widget(self):
         self._occ_widget = WidgetOCC(self._library)
+
+    def _init_view_bar(self):
+        self._view_bar = ViewBar()
+        # Bounding box centre of each part, in the order get_all_solid_nodes()
+        # returns them. Cached while the exploded view is on: a slider tick must
+        # not re-measure a whole assembly.
+        self._explode_centres: list = []
+        self._explode_active = False
 
     def _init_occ_display_deferred(self):
         self._occ_widget._ensure_display_valid()
@@ -355,8 +373,18 @@ class MainWindow(QMainWindow):
             QDockWidget.DockWidgetFeature.DockWidgetFloatable)
         self.addDockWidget(Qt.DockWidgetArea.RightDockWidgetArea, self._param_dock)
 
+        # The view bar sits under the viewport and travels with it: widening the
+        # log panel must not push the display switches away from what they
+        # switch. Its stylesheet draws the hairline against the viewport.
+        viewport = QWidget()
+        viewport_layout = QVBoxLayout(viewport)
+        viewport_layout.setContentsMargins(0, 0, 0, 0)
+        viewport_layout.setSpacing(0)
+        viewport_layout.addWidget(self._occ_widget, 1)
+        viewport_layout.addWidget(self._view_bar)
+
         self._v_splitter = QSplitter(Qt.Orientation.Vertical)
-        self._v_splitter.addWidget(self._occ_widget)
+        self._v_splitter.addWidget(viewport)
         self._v_splitter.addWidget(self._system_log)
         self._v_splitter.setStretchFactor(0, 3)
         self._v_splitter.setStretchFactor(1, 1)
@@ -703,8 +731,90 @@ class MainWindow(QMainWindow):
             self._slot_edit_transform)
         self._task_manager.progress_updated.connect(self._slot_update_progress)
         self._occ_widget.sig_shape_selected.connect(self._slot_occ_shape_selected)
+        self._view_bar.edges_toggled.connect(self._occ_widget.set_edges_visible)
+        self._view_bar.transparency_toggled.connect(self._slot_transparency)
+        self._view_bar.explode_toggled.connect(self._slot_explode)
+        self._view_bar.explode_strength_changed.connect(self._slot_explode_strength)
+        self._view_bar.clip_toggled.connect(self._slot_clip)
+        self._view_bar.clip_depth_changed.connect(self._slot_clip_depth)
+        self._view_bar.clip_axis_changed.connect(self._slot_clip_axis)
+        self._view_bar.fit_clicked.connect(self._slot_fit_view)
+        self._view_bar.perspective_toggled.connect(self._occ_widget.set_perspective)
+        self._view_bar.view_preset_clicked.connect(self._occ_widget.set_view_preset)
 
     # ---- Slots ----
+
+    # ---- View bar ----
+    #
+    # Everything below changes what the viewport shows and nothing else. The one
+    # that needs care is the exploded view: it moves presentations, not shapes
+    # (core/explode.py), so the offsets must be dropped as soon as the geometry
+    # under them changes -- a move, a delete, a new import.
+
+    def _slot_fit_view(self):
+        self._occ_widget.fit_all()
+
+    def _slot_transparency(self, high: bool):
+        self._occ_widget.set_transparency(
+            TRANSPARENCY_HIGH if high else TRANSPARENCY_NORMAL)
+
+    def _slot_explode(self, on: bool):
+        self._apply_explode(self._view_bar.explode_strength() if on else 0)
+
+    def _slot_explode_strength(self, strength: int):
+        if self._view_bar.explode_on():
+            self._apply_explode(strength)
+
+    def _slot_clip(self, on: bool):
+        self._occ_widget.set_clip(
+            self._view_bar.clip_depth() if on else None,
+            self._view_bar.clip_axis())
+
+    def _slot_clip_depth(self, depth: int):
+        if self._view_bar.clip_on():
+            self._occ_widget.set_clip(depth, self._view_bar.clip_axis())
+
+    def _slot_clip_axis(self, axis: str):
+        if self._view_bar.clip_on():
+            self._occ_widget.set_clip(self._view_bar.clip_depth(), axis)
+
+    def _reapply_clip(self):
+        """Put the cut back at the same fraction of a model that has changed size."""
+        if self._view_bar.clip_on():
+            self._occ_widget.set_clip(self._view_bar.clip_depth(),
+                                      self._view_bar.clip_axis())
+
+    def _apply_explode(self, strength: int):
+        """Draw the parts apart by `strength` percent; zero puts them back."""
+        solids = self._geo_agent.get_all_solid_nodes()
+        if strength <= 0 or not solids:
+            if self._explode_active:
+                for node in solids:
+                    self._occ_widget.set_explode_offset(node.ais_shape, None)
+                self._explode_active = False
+                self._occ_widget.fresh()
+            self._explode_centres = []
+            return
+
+        if len(self._explode_centres) != len(solids):
+            self._explode_centres = [shape_centre(n.shape) for n in solids]
+        for node, offset in zip(solids,
+                                explode_offsets(self._explode_centres, strength)):
+            self._occ_widget.set_explode_offset(node.ais_shape, offset)
+        self._explode_active = True
+        self._occ_widget.fresh()
+
+    def _reset_explode(self):
+        """Put the parts back, because the geometry under them just changed."""
+        if self._view_bar.explode_on():
+            self._view_bar.clear_explode()
+        self._explode_centres = []
+        if not self._explode_active:
+            return
+        for node in self._geo_agent.get_all_solid_nodes():
+            self._occ_widget.set_explode_offset(node.ais_shape, None)
+        self._explode_active = False
+        self._occ_widget.fresh()
 
     def _slot_import_step(self):
         files, _ = QFileDialog.getOpenFileNames(
@@ -812,6 +922,9 @@ class MainWindow(QMainWindow):
         self._project_tree.populate_from_geo_agent(self._geo_agent)
 
         # ── 3. Batch render all leaf shapes ──────────────────────────────
+        # The parts on screen are about to be replaced, so an exploded view would
+        # be left describing a model that is no longer there.
+        self._reset_explode()
         progress.setValue(90)
         progress.setLabelText("Rendering geometry...")
         QApplication.processEvents()
@@ -824,7 +937,9 @@ class MainWindow(QMainWindow):
                 ais = AIS_Shape(n.shape)
                 ais.SetColor(color_gen.get_next_color())
                 ais.SetDisplayMode(1)
-                ais.SetTransparency(0.4)  # semi-transparent (match interference preview)
+                # Semi-transparent, so a part inside another is not a hole in
+                # the picture; the view bar's switch takes it further.
+                ais.SetTransparency(TRANSPARENCY_NORMAL)
                 n.ais_shape = ais
                 self._occ_widget.add_shape(ais, name=n.name, update=False)
                 rendered += 1
@@ -837,6 +952,9 @@ class MainWindow(QMainWindow):
         # Read before the box goes away: this is the last moment it can still be
         # changed, and nothing between here and the run below can change it.
         check_contacts = progress.check_contacts()
+        # The cut was placed as a fraction of the height of the model that has
+        # just been replaced, so it lands somewhere else on the new one.
+        self._reapply_clip()
         self._occ_widget.fit_all()
         progress.setValue(100)
         progress.close()
@@ -899,6 +1017,9 @@ class MainWindow(QMainWindow):
         if reply != QMessageBox.StandardButton.Yes:
             return
 
+        # The part set is about to change, so the exploded offsets go with it.
+        self._reset_explode()
+
         # Collect all descendant entry_ids (for mesh data cleanup)
         all_descendants = node.get_all_descendants()
         removed_ids = {node.entry_id}
@@ -928,6 +1049,9 @@ class MainWindow(QMainWindow):
 
         # Repopulate tree
         self._project_tree.populate_from_geo_agent(self._geo_agent)
+
+        # The model is a different height now, so the cut has to be re-placed.
+        self._reapply_clip()
 
         # Fit 3D view
         self._occ_widget.fit_all()
@@ -963,6 +1087,13 @@ class MainWindow(QMainWindow):
                 "A meshing session is running. Wait for it to finish before "
                 "moving the model.")
             return
+
+        # The preview replaces the shape under the existing AIS object on every
+        # debounce tick, and an exploded offset set on that object is not
+        # something SetShape is documented to keep. The offsets are also measured
+        # from the geometry this dialog is about to change, so they would be
+        # wrong by the time it closes. Dropped here, at the one door.
+        self._reset_explode()
 
         targets = [n for n in [node] + node.get_all_descendants()
                    if n.shape is not None]
@@ -1056,6 +1187,7 @@ class MainWindow(QMainWindow):
             if placed["spec"] is not None:
                 self._place_spec(node, targets, bases, original)
             self._occ_widget.set_trihedron_visible(True)
+            self._reapply_clip()
 
         if not accepted:
             restore()
@@ -1092,6 +1224,7 @@ class MainWindow(QMainWindow):
         for target in targets:
             self._param_widget.refresh_node(target)
         self._reset_model_state()
+        self._reapply_clip()
         self._occ_widget.fit_all()
 
         self._logger.log_system(
@@ -2474,11 +2607,32 @@ class MainWindow(QMainWindow):
         self._occ_widget.set_shape_visible(node.ais_shape, visible)
 
     def _slot_occ_shape_selected(self, ais_shape):
+        """Keep the tree, the parameters and the paint on the part clicked.
+
+        `ais_shape` is None when the click landed on empty space. That is the
+        way to drop a selection, so all three go back to showing nothing.
+        """
         try:
+            if ais_shape is None:
+                self._project_tree.clear_focus()
+                self._param_widget.clear()
+                self._occ_widget.clear_selection()
+                return
             for node in self._geo_agent.get_all_solid_nodes():
-                if node.ais_shape is ais_shape:
+                # Not a plain is check: OCCT hands back a fresh
+                # AIS_InteractiveObject wrapper for the picked object, so the
+                # stored AIS_Shape never matches by identity. The == that
+                # pythonocc puts on transient objects compares the object
+                # behind the wrapper, which is the one shown here.
+                if node.ais_shape is not None and node.ais_shape == ais_shape:
                     self._project_tree.focus_on_entry_id(node.entry_id)
                     self._param_widget.set_curr_tree_id(node.entry_id)
+                    # Always lit: the part was just picked, so this is not the
+                    # toggle the tree uses to cancel. It also puts the colour of
+                    # the previously picked part back. Passing the stored
+                    # AIS_Shape keeps the highlight backup referring to the same
+                    # object the tree's toggle compares against.
+                    self._occ_widget.highlight_shape(node.ais_shape)
                     break
         except Exception as e:
             self._logger.log_system(f"Sync selection to tree error: {str(e)}", level=LogLevel.ERROR)

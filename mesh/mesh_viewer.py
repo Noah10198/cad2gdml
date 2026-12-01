@@ -30,8 +30,9 @@ from vtkmodules.vtkRenderingCore import (
     vtkActor, vtkPolyDataMapper, vtkRenderer,
 )
 from vtkmodules.vtkRenderingAnnotation import (
-    vtkCubeAxesActor, vtkScalarBarActor, vtkCornerAnnotation,
+    vtkAxesActor, vtkCubeAxesActor, vtkScalarBarActor, vtkCornerAnnotation,
 )
+from vtkmodules.vtkInteractionWidgets import vtkOrientationMarkerWidget
 from vtkmodules.vtkInteractionStyle import vtkInteractorStyleTrackballCamera
 from vtkmodules.vtkCommonDataModel import (
     vtkPlane, vtkPolyData, vtkStaticCellLocator,
@@ -198,6 +199,9 @@ class MeshViewer(QDialog):
         self._mesh_paths: List[str] = []
         self._total_cells = 0
         self._cube_axes: Optional[vtkCubeAxesActor] = None
+        # Corner XYZ marker (camera-locked), created once the interactor is up.
+        self._axes_actor = None
+        self._axes_marker = None
 
         # ---- View state ----
         self._transparent = False
@@ -412,6 +416,26 @@ class MeshViewer(QDialog):
 
         self._vtk_widget.Initialize()
         self._vtk_widget.Start()
+
+        # ---- Orientation axes (the corner XYZ marker) ----
+        # QVTKRenderWindowInteractor brings no axes of its own, and the cube axes
+        # follow the model's bounding box -- they say nothing about which way the
+        # camera is looking. This widget is camera-locked, so it stays readable
+        # while the model is turned.
+        self._axes_actor = vtkAxesActor()
+        self._axes_actor.SetShaftTypeToCylinder()
+        self._axes_actor.SetCylinderRadius(0.03)
+        for caption in (self._axes_actor.GetXAxisCaptionActor2D(),
+                        self._axes_actor.GetYAxisCaptionActor2D(),
+                        self._axes_actor.GetZAxisCaptionActor2D()):
+            caption.GetCaptionTextProperty().SetColor(0.95, 0.95, 0.95)
+            caption.GetCaptionTextProperty().ShadowOff()
+        self._axes_marker = vtkOrientationMarkerWidget()
+        self._axes_marker.SetOrientationMarker(self._axes_actor)
+        self._axes_marker.SetInteractor(self._render_window.GetInteractor())
+        self._axes_marker.SetViewport(0.0, 0.0, 0.16, 0.22)
+        self._axes_marker.SetEnabled(1)
+        self._axes_marker.InteractiveOff()
 
         # ---- Mesh params corner annotation ----
         self._params_annotation = vtkCornerAnnotation()
@@ -1306,6 +1330,10 @@ class MeshViewer(QDialog):
 
     def closeEvent(self, event):
         try:
+            # The orientation marker hangs off the interactor, so it has to be
+            # taken down before the render window is finalised.
+            if self._axes_marker is not None:
+                self._axes_marker.SetEnabled(0)
             # Release VTK OpenGL resources before destroying the widget
             if self._render_window:
                 self._render_window.Finalize()

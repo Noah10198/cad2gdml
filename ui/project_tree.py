@@ -11,7 +11,7 @@ Provides a QTreeWidget with:
 from typing import Optional, TYPE_CHECKING
 
 from PyQt6.QtWidgets import (
-    QTreeWidget, QTreeWidgetItem, QMenu, QWidget, QVBoxLayout
+    QAbstractItemView, QTreeWidget, QTreeWidgetItem, QMenu, QWidget, QVBoxLayout
 )
 from PyQt6.QtCore import Qt, pyqtSignal, QPoint
 
@@ -401,3 +401,18 @@ class ProjectTreeWidget(QWidget):
             while p:
                 p.setExpanded(True)
                 p = p.parent()
+            # A deep part is usually below the fold, and selecting a row does
+            # not bring it into view. Expanded first, so the row is already at
+            # its final place when the scroll happens.
+            self._tree.scrollToItem(
+                item, QAbstractItemView.ScrollHint.PositionAtCenter)
+
+    def clear_focus(self):
+        """Drop the current row, for a click on empty space.
+
+        Called from the viewport, not from a click, so it must not look like a
+        user picking something in the tree: setCurrentItem does not emit
+        itemClicked, so nothing loops back.
+        """
+        self._tree.setCurrentItem(None)
+        self._tree.clearSelection()
